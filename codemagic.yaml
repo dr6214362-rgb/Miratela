@@ -37,6 +37,7 @@ workflows:
           keychain add-certificates
       - name: Build Kotlin framework
         script: |
+          chmod +x gradlew
           export JAVA_TOOL_OPTIONS="-Xss256m"
           ./gradlew :composeApp:linkReleaseFrameworkIosArm64
       - name: Set up code signing settings on Xcode project
