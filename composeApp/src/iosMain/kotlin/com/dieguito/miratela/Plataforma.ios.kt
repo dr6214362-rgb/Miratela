@@ -1,3 +1,5 @@
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+
 package com.dieguito.miratela
 
 import androidx.compose.runtime.Composable
@@ -175,10 +177,12 @@ private fun UIImage.rotada(grados: Int): UIImage {
     val nuevoAlto = if (intercambia) ancho else alto
     val renderer = UIGraphicsImageRenderer(size = CGSizeMake(nuevoAncho, nuevoAlto))
     return renderer.imageWithActions { contextoRenderer ->
-        val contexto = contextoRenderer.CGContext
-        CGContextTranslateCTM(contexto, nuevoAncho / 2, nuevoAlto / 2)
-        CGContextRotateCTM(contexto, grados * PI / 180.0)
-        drawInRect(CGRectMake(-ancho / 2, -alto / 2, ancho, alto))
+        val contexto = contextoRenderer?.CGContext
+        if (contexto != null) {
+            CGContextTranslateCTM(contexto, nuevoAncho / 2, nuevoAlto / 2)
+            CGContextRotateCTM(contexto, grados * PI / 180.0)
+            drawInRect(CGRectMake(-ancho / 2, -alto / 2, ancho, alto))
+        }
     }
 }
 
