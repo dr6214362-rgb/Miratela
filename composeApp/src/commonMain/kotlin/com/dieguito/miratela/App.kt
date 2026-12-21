@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -77,6 +78,7 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
@@ -314,6 +316,8 @@ private fun MiratelaApp(store: PerfilStore, iaStore: IaStore) {
                 )
                 "compara" -> PantallaCompara(
                     store = store,
+                    iaStore = iaStore,
+                    snackbar = snackbar,
                     vista = vista,
                     onVistaChange = cambiarVista,
                     zoomFoto = zoomFoto,
@@ -641,6 +645,7 @@ private fun PantallaMiYo(store: PerfilStore, snackbar: SnackbarHostState) {
 @Composable
 private fun PantallaAjustes(iaStore: IaStore, snackbar: SnackbarHostState) {
     val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
     val config by iaStore.config.collectAsState(initial = IaConfig())
     var urlServidor by remember { mutableStateOf("") }
 
@@ -653,15 +658,19 @@ private fun PantallaAjustes(iaStore: IaStore, snackbar: SnackbarHostState) {
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { focusManager.clearFocus() }
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text("Ajustes", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Text("Prueba realista con IA", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Text(
-            "Pega aquí la dirección completa del servidor de Miratela " +
-                "(la Cloud Function tryOn). La app la usa solo al pulsar " +
-                "«Probar con IA (realista)» en el Probador."
+            "El servidor de Miratela ya viene configurado en la app. " +
+                "Solo cambia esta dirección si te lo pide el equipo de " +
+                "Miratela."
         )
         OutlinedTextField(
             value = urlServidor,
@@ -683,6 +692,7 @@ private fun PantallaAjustes(iaStore: IaStore, snackbar: SnackbarHostState) {
         }
         Button(
             onClick = {
+                focusManager.clearFocus()
                 scope.launch {
                     iaStore.guardarServidorUrl(urlServidor)
                     snackbar.showSnackbar("URL del servidor guardada.")
@@ -708,6 +718,111 @@ private fun PantallaAjustes(iaStore: IaStore, snackbar: SnackbarHostState) {
 /* ---------------- Probador: catálogo local + silueta sobre la foto ---------------- */
 
 @Composable
+/**
+ * Tarjeta de la prueba realista con IA (FASHN): la usan el Probador y
+ * el Comparador, para poder probarte la prenda con IA desde las dos
+ * pantallas. Manda la foto DE FRENTE y la imagen de la prenda al
+ * servidor de Miratela. El contador solo baja si llega una imagen buena.
+ */
+@Composable
+private fun TarjetaPruebaIa(
+    iaStore: IaStore,
+    snackbar: SnackbarHostState,
+    perfil: Perfil,
+    prenda: Prenda
+) {
+    val scope = rememberCoroutineScope()
+    val iaConfig by iaStore.config.collectAsState(initial = IaConfig())
+    var iaCargando by remember { mutableStateOf(false) }
+    var iaResultado by remember { mutableStateOf<ImageBitmap?>(null) }
+    var iaError by remember { mutableStateOf("") }
+
+        // Prueba realista con IA/FASHN (v7). A diferencia de la silueta,
+        // esta manda la foto DE FRENTE y el asset de la prenda al
+        // servidor configurado en Ajustes. La clave de FASHN nunca está
+        // en la app. El contador solo baja si llega una imagen buena.
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Prueba realista con IA", fontWeight = FontWeight.Bold)
+                Text("Te quedan ${iaConfig.pruebasGratisRestantes} de $PRUEBAS_IA_GRATIS_INICIALES pruebas de IA gratis.")
+                when {
+                    iaConfig.servidorUrl.isBlank() -> Text(
+                        "El servidor de IA no está configurado en esta versión de la app."
+                    )
+                    iaConfig.pruebasGratisRestantes <= 0 -> Text(
+                        "Ya has usado tus pruebas de IA gratis. Muy pronto: " +
+                            "Premium para seguir probándote ropa con IA."
+                    )
+                    perfil.fotoFrente.isBlank() -> Text(
+                        "Primero guarda tu foto de frente en «Mi yo»."
+                    )
+                    else -> Text(
+                        "Usará tu foto de frente y la imagen de ejemplo de " +
+                            "esta prenda. Puede tardar un poco."
+                    )
+                }
+                Button(
+                    onClick = {
+                        scope.launch {
+                            iaCargando = true
+                            iaError = ""
+                            iaResultado = null
+                            try {
+                                iaResultado = pedirPruebaIa(
+                                    servidorUrl = iaConfig.servidorUrl,
+                                    perfil = perfil,
+                                    prenda = prenda
+                                )
+                                iaStore.consumirPruebaSiQueda()
+                                snackbar.showSnackbar("Prueba con IA lista.")
+                            } catch (e: IaException) {
+                                iaError = e.message ?: "No se pudo hacer la prueba con IA."
+                            } catch (e: Exception) {
+                                iaError = "No se pudo hacer la prueba con IA. Inténtalo otra vez."
+                            } finally {
+                                iaCargando = false
+                            }
+                        }
+                    },
+                    enabled = !iaCargando &&
+                        iaConfig.servidorUrl.isNotBlank() &&
+                        iaConfig.pruebasGratisRestantes > 0 &&
+                        perfil.fotoFrente.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Probar con IA (realista)") }
+
+                if (iaCargando) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator()
+                        Text("FASHN está generando tu prueba… no cierres la app.")
+                    }
+                }
+                if (iaError.isNotBlank()) {
+                    Text(iaError, color = MaterialTheme.colorScheme.error)
+                }
+                iaResultado?.let { bitmap ->
+                    Text("Resultado con IA", fontWeight = FontWeight.Bold)
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = "Resultado realista de la prueba con IA",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(bitmap.width.toFloat() / bitmap.height.toFloat())
+                            .clip(RoundedCornerShape(12.dp))
+                    )
+                    Text("Imagen generada por FASHN desde tu foto de frente.")
+                }
+            }
+        }
+}
+
 private fun PantallaProbador(
     store: PerfilStore,
     iaStore: IaStore,
@@ -722,13 +837,8 @@ private fun PantallaProbador(
     val scope = rememberCoroutineScope()
     val abrirEnlace = rememberAbrirEnlace()
     val perfil by store.perfil.collectAsState(initial = Perfil())
-    val iaConfig by iaStore.config.collectAsState(initial = IaConfig())
     var seleccionada by remember { mutableStateOf<Prenda?>(null) }
     var talla by remember { mutableStateOf("") }
-    // Prueba realista con IA (v7): espera y resultado son de esta pantalla.
-    var iaCargando by remember { mutableStateOf(false) }
-    var iaResultado by remember { mutableStateOf<ImageBitmap?>(null) }
-    var iaError by remember { mutableStateOf("") }
     // Tienda elegida para el aviso «¿Te quedará?» (v5).
     var tienda by remember { mutableStateOf(tiendasComparables.first()) }
     // Capa gráfica que captura la composición (foto + prenda) para guardarla.
@@ -763,8 +873,6 @@ private fun PantallaProbador(
                         modifier = Modifier.clickable {
                             seleccionada = p
                             talla = p.tallas[p.tallas.size / 2]
-                            iaResultado = null
-                            iaError = ""
                         }
                     ) {
                         Column(modifier = Modifier.padding(10.dp)) {
@@ -937,91 +1045,12 @@ private fun PantallaProbador(
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Guardar prueba") }
 
-            // Prueba realista con IA/FASHN (v7). A diferencia de la silueta,
-            // esta manda la foto DE FRENTE y el asset de la prenda al
-            // servidor configurado en Ajustes. La clave de FASHN nunca está
-            // en la app. El contador solo baja si llega una imagen buena.
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("Prueba realista con IA", fontWeight = FontWeight.Bold)
-                    Text("Te quedan ${iaConfig.pruebasGratisRestantes} de $PRUEBAS_IA_GRATIS_INICIALES pruebas de IA gratis.")
-                    when {
-                        iaConfig.servidorUrl.isBlank() -> Text(
-                            "Falta configurar el servidor: pega la URL de la " +
-                                "función tryOn en Ajustes y vuelve aquí."
-                        )
-                        iaConfig.pruebasGratisRestantes <= 0 -> Text(
-                            "Ya has usado tus pruebas de IA gratis. Muy pronto: " +
-                                "Premium para seguir probándote ropa con IA."
-                        )
-                        perfil.fotoFrente.isBlank() -> Text(
-                            "Primero guarda tu foto de frente en «Mi yo»."
-                        )
-                        else -> Text(
-                            "Usará tu foto de frente y la imagen de ejemplo de " +
-                                "esta prenda. Puede tardar un poco."
-                        )
-                    }
-                    Button(
-                        onClick = {
-                            scope.launch {
-                                iaCargando = true
-                                iaError = ""
-                                iaResultado = null
-                                try {
-                                    iaResultado = pedirPruebaIa(
-                                        servidorUrl = iaConfig.servidorUrl,
-                                        perfil = perfil,
-                                        prenda = prenda
-                                    )
-                                    iaStore.consumirPruebaSiQueda()
-                                    snackbar.showSnackbar("Prueba con IA lista.")
-                                } catch (e: IaException) {
-                                    iaError = e.message ?: "No se pudo hacer la prueba con IA."
-                                } catch (e: Exception) {
-                                    iaError = "No se pudo hacer la prueba con IA. Inténtalo otra vez."
-                                } finally {
-                                    iaCargando = false
-                                }
-                            }
-                        },
-                        enabled = !iaCargando &&
-                            iaConfig.servidorUrl.isNotBlank() &&
-                            iaConfig.pruebasGratisRestantes > 0 &&
-                            perfil.fotoFrente.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("Probar con IA (realista)") }
-
-                    if (iaCargando) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CircularProgressIndicator()
-                            Text("FASHN está generando tu prueba… no cierres la app.")
-                        }
-                    }
-                    if (iaError.isNotBlank()) {
-                        Text(iaError, color = MaterialTheme.colorScheme.error)
-                    }
-                    iaResultado?.let { bitmap ->
-                        Text("Resultado con IA", fontWeight = FontWeight.Bold)
-                        Image(
-                            bitmap = bitmap,
-                            contentDescription = "Resultado realista de la prueba con IA",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(bitmap.width.toFloat() / bitmap.height.toFloat())
-                                .clip(RoundedCornerShape(12.dp))
-                        )
-                        Text("Imagen generada por FASHN desde tu foto de frente.")
-                    }
-                }
-            }
+            TarjetaPruebaIa(
+                iaStore = iaStore,
+                snackbar = snackbar,
+                perfil = perfil,
+                prenda = prenda
+            )
 
             Card(modifier = Modifier.fillMaxWidth()) {
                 Text(
@@ -1242,6 +1271,8 @@ private fun SimulacionVisual(
 @Composable
 private fun PantallaCompara(
     store: PerfilStore,
+    iaStore: IaStore,
+    snackbar: SnackbarHostState,
     vista: VistaFoto,
     onVistaChange: (VistaFoto) -> Unit,
     zoomFoto: ZoomFoto,
@@ -1351,6 +1382,12 @@ private fun PantallaCompara(
                     fontWeight = FontWeight.Bold
                 )
             }
+            TarjetaPruebaIa(
+                iaStore = iaStore,
+                snackbar = snackbar,
+                perfil = perfil,
+                prenda = prenda
+            )
             if (perfil.fotoDe(vista).isBlank()) {
                 Text("Consejo: añade tu foto ${vista.etiqueta.lowercase()} en «Mi yo» para verte desde esta vista.")
             }

@@ -32,6 +32,11 @@ import org.jetbrains.compose.resources.ExperimentalResourceApi
 /** Número de pruebas con IA que trae gratis cada instalación del prototipo. */
 const val PRUEBAS_IA_GRATIS_INICIALES = 5
 
+/** Servidor de IA de Miratela (Cloud Function tryOn). Viene fijo en la app:
+ * el usuario no tiene que pegar ninguna URL. */
+const val URL_SERVIDOR_IA =
+    "https://us-central1-miratela-7442e.cloudfunctions.net/tryOn"
+
 /** Cliente HTTP de la plataforma (OkHttp en Android, Darwin en iOS). */
 expect fun crearClienteHttp(): HttpClient
 
@@ -52,8 +57,8 @@ private val clienteHttp: HttpClient by lazy { crearClienteHttp() }
 
 /** Configuración local de la prueba realista con FASHN (v7). */
 data class IaConfig(
-    /** URL completa de la Cloud Function `tryOn`; vacía hasta configurarla. */
-    val servidorUrl: String = "",
+    /** URL completa de la Cloud Function `tryOn`; por defecto, la de Miratela. */
+    val servidorUrl: String = URL_SERVIDOR_IA,
     /** Pruebas de IA restantes en ESTA instalación. */
     val pruebasGratisRestantes: Int = PRUEBAS_IA_GRATIS_INICIALES
 )
@@ -71,7 +76,7 @@ class IaStore {
 
     val config: Flow<IaConfig> = dataStore.data.map { prefs ->
         IaConfig(
-            servidorUrl = prefs[Keys.SERVIDOR_URL] ?: "",
+            servidorUrl = prefs[Keys.SERVIDOR_URL]?.takeIf { it.isNotBlank() } ?: URL_SERVIDOR_IA,
             pruebasGratisRestantes =
                 (prefs[Keys.PRUEBAS_RESTANTES] ?: PRUEBAS_IA_GRATIS_INICIALES)
                     .coerceAtLeast(0)
