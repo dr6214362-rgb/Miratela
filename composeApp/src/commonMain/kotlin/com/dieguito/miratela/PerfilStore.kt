@@ -122,7 +122,7 @@ class PerfilStore {
      * plataformas, ver Plataforma.kt.)
      */
     suspend fun guardarFotoDesdeBytes(bytes: ByteArray, vista: VistaFoto): Boolean =
-        withContext(Dispatchers.IO) {
+        withContext(Dispatchers.Default) {
             if (bytes.isEmpty()) return@withContext false
             val destino = rutaDe(vista).toPath()
             val temporal = rutaTemporalDe(vista).toPath()
@@ -184,7 +184,7 @@ class PerfilStore {
 
     /** Borra medidas, pendientes y las TRES fotos internas (y la antigua). */
     suspend fun borrarTodo() {
-        withContext(Dispatchers.IO) {
+        withContext(Dispatchers.Default) {
             VistaFoto.entries.forEach { vista ->
                 try {
                     FileSystem.SYSTEM.delete(rutaDe(vista).toPath())

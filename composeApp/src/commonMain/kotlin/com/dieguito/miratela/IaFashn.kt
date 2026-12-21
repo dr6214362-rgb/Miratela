@@ -136,7 +136,7 @@ suspend fun pedirPruebaIa(
     servidorUrl: String,
     perfil: Perfil,
     prenda: Prenda
-): ImageBitmap = withContext(Dispatchers.IO) {
+): ImageBitmap = withContext(Dispatchers.Default) {
     val urlTexto = servidorUrl.trim()
     if (urlTexto.isBlank()) {
         throw IaException("Falta configurar el servidor: pega su URL en Ajustes.")

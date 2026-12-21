@@ -79,8 +79,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import coil3.ImageLoader
+import coil3.compose.AsyncImage
+import coil3.compose.setSingletonImageLoaderFactory
+import coil3.network.ktor3.KtorNetworkFetcherFactory
 import com.dieguito.miratela.resources.Res
-import io.coil3.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -145,7 +148,7 @@ private fun FotoInterna(
     rotacion: Int = 0
 ) {
     val bytes by produceState<ByteArray?>(null, ruta, version) {
-        value = withContext(Dispatchers.IO) { leerBytesArchivo(ruta) }
+        value = withContext(Dispatchers.Default) { leerBytesArchivo(ruta) }
     }
     val foto = bytes
     if (foto != null) {
@@ -225,6 +228,13 @@ private fun SelectorVista(vista: VistaFoto, onVistaChange: (VistaFoto) -> Unit) 
  */
 @Composable
 fun App() {
+    // Coil 3 en multiplataforma: sin esto, AsyncImage no sabe descargar
+    // las fotos de las prendas por red (solo funcionaría en local).
+    setSingletonImageLoaderFactory { context ->
+        ImageLoader.Builder(context)
+            .components { add(KtorNetworkFetcherFactory()) }
+            .build()
+    }
     val store = remember { PerfilStore() }
     val iaStore = remember { IaStore() }
     MaterialTheme(colorScheme = MiratelaColors) {

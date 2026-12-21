@@ -43,6 +43,7 @@ import platform.UIKit.UIImageJPEGRepresentation
 import platform.UIKit.UIGraphicsImageRenderer
 import platform.UniformTypeIdentifiers.UTTypeImage
 import platform.darwin.NSObject
+import platform.posix.memcpy
 
 actual fun directorioArchivos(): String =
     NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, true)
@@ -69,13 +70,14 @@ private fun ByteArray.aNSData(): NSData {
 
 @OptIn(ExperimentalForeignApi::class)
 private fun NSData.aByteArray(): ByteArray {
-    val bytes = ByteArray(length.toInt())
-    if (bytes.isNotEmpty()) {
-        bytes.usePinned { pinned ->
-            getBytes(pinned.addressOf(0), length)
-        }
+    val size = length.toInt()
+    if (size == 0) return ByteArray(0)
+    val origen = bytes ?: return ByteArray(0)
+    val result = ByteArray(size)
+    result.usePinned { pinned ->
+        memcpy(pinned.addressOf(0), origen, size.toULong())
     }
-    return bytes
+    return result
 }
 
 // ------------------------------------------------------- Selector de fotos
