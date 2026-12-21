@@ -6,9 +6,13 @@
 #   primera compilación con fetch-signing-files --create).
 # - El arreglo de pila JAVA_TOOL_OPTIONS="-Xss256m" va en el paso de
 #   Gradle DESDE EL PRINCIPIO (en Clikyamor costó las builds 10-12).
-# - La integración de App Store Connect se llama «Codemagic» (la misma
-#   clave API de Clikyamor) y el grupo de variables «signing» trae
-#   CERTIFICATE_PRIVATE_KEY (la clave del certificado de distribución).
+# - La integración de App Store Connect se llama «app_store_connect»
+#   (la misma clave API de Clikyamor) y el grupo de variables «signing»
+#   trae CERTIFICATE_PRIVATE_KEY (la clave del certificado de distribución).
+# - Builds 6-8: «Build ipa» fallaba con «There are no schemes in
+#   workspace»: Xcode no veía el esquema dentro del .xcworkspace hecho a
+#   mano. Desde la build 9 se compila el IPA contra el .xcodeproj
+#   directamente (--project), sin pasar por el workspace.
 workflows:
   miratela-ios-testflight:
     name: Miratela iOS -> TestFlight
@@ -23,15 +27,18 @@ workflows:
         APP_STORE_APPLE_ID: 6849966210
         BUNDLE_ID: com.dieguito.miratela
         XCODE_WORKSPACE: iosApp/iosApp.xcworkspace
+        XCODE_PROJECT: iosApp/iosApp.xcodeproj
         XCODE_SCHEME: iosApp
       xcode: latest
       cocoapods: default
     scripts:
       - name: Check Xcode project (diagnostico)
         script: |
-          ls -la iosApp
+          find . -name "*.xcscheme"
+          cat iosApp/iosApp.xcworkspace/contents.xcworkspacedata
+          xcodebuild -list -project "$XCODE_PROJECT"
           xcodebuild -list -workspace "$XCODE_WORKSPACE"
-          xcodebuild -workspace "$XCODE_WORKSPACE" -scheme "$XCODE_SCHEME" -showBuildSettings | head -30
+          xcodebuild -project "$XCODE_PROJECT" -scheme "$XCODE_SCHEME" -showBuildSettings > /dev/null
       - name: Fetch or create signing files
         script: |
           keychain initialize
@@ -60,12 +67,12 @@ workflows:
           cd iosApp && agvtool new-version -all "$BUILD_NUMBER"
       - name: Check despues de use-profiles (diagnostico)
         script: |
-          xcodebuild -list -workspace "$XCODE_WORKSPACE"
-          xcodebuild -workspace "$XCODE_WORKSPACE" -scheme "$XCODE_SCHEME" -showBuildSettings | head -30
+          xcodebuild -list -project "$XCODE_PROJECT"
+          xcodebuild -project "$XCODE_PROJECT" -scheme "$XCODE_SCHEME" -showBuildSettings > /dev/null
       - name: Build ipa for distribution
         script: |
           xcode-project build-ipa \
-            --workspace "$XCODE_WORKSPACE" \
+            --project "$XCODE_PROJECT" \
             --scheme "$XCODE_SCHEME"
     artifacts:
       - build/ios/ipa/*.ipa
