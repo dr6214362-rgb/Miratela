@@ -1,0 +1,220 @@
+package com.dieguito.miratela
+
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import com.dieguito.miratela.resources.Res
+import io.ktor.client.HttpClient
+import io.ktor.client.HttpClientConfig
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.contentType
+import io.ktor.serialization.kotlinx.json.json
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import org.jetbrains.compose.resources.ExperimentalResourceApi
+
+/** Número de pruebas con IA que trae gratis cada instalación del prototipo. */
+const val PRUEBAS_IA_GRATIS_INICIALES = 5
+
+/** Cliente HTTP de la plataforma (OkHttp en Android, Darwin en iOS). */
+expect fun crearClienteHttp(): HttpClient
+
+/** Configuración común del cliente: JSON y tiempos de espera generosos. */
+internal fun HttpClientConfig<*>.configurarMiratela() {
+    install(ContentNegotiation) {
+        json(Json { ignoreUnknownKeys = true })
+    }
+    install(HttpTimeout) {
+        connectTimeoutMillis = 15_000
+        // El servidor espera a FASHN; damos margen de sobra a la respuesta.
+        socketTimeoutMillis = 180_000
+        requestTimeoutMillis = 195_000
+    }
+}
+
+private val clienteHttp: HttpClient by lazy { crearClienteHttp() }
+
+/** Configuración local de la prueba realista con FASHN (v7). */
+data class IaConfig(
+    /** URL completa de la Cloud Function `tryOn`; vacía hasta configurarla. */
+    val servidorUrl: String = "",
+    /** Pruebas de IA restantes en ESTA instalación. */
+    val pruebasGratisRestantes: Int = PRUEBAS_IA_GRATIS_INICIALES
+)
+
+/**
+ * Guarda solo la URL del servidor y el contador local de pruebas.
+ * La clave de FASHN nunca llega a la app: vive como secreto en Firebase.
+ */
+class IaStore {
+
+    private object Keys {
+        val SERVIDOR_URL = stringPreferencesKey("servidor_ia_url")
+        val PRUEBAS_RESTANTES = intPreferencesKey("pruebas_ia_restantes")
+    }
+
+    val config: Flow<IaConfig> = dataStore.data.map { prefs ->
+        IaConfig(
+            servidorUrl = prefs[Keys.SERVIDOR_URL] ?: "",
+            pruebasGratisRestantes =
+                (prefs[Keys.PRUEBAS_RESTANTES] ?: PRUEBAS_IA_GRATIS_INICIALES)
+                    .coerceAtLeast(0)
+        )
+    }
+
+    suspend fun guardarServidorUrl(url: String) {
+        dataStore.edit { it[Keys.SERVIDOR_URL] = url.trim() }
+    }
+
+    /**
+     * Descuenta una prueba solo si quedaba alguna. Devuelve true si se pudo
+     * descontar. La interfaz llama a esto únicamente cuando FASHN ya ha
+     * devuelto una imagen buena, para no gastar una prueba por un error.
+     */
+    suspend fun consumirPruebaSiQueda(): Boolean {
+        var consumida = false
+        dataStore.edit { prefs ->
+            val actuales = prefs[Keys.PRUEBAS_RESTANTES] ?: PRUEBAS_IA_GRATIS_INICIALES
+            if (actuales > 0) {
+                prefs[Keys.PRUEBAS_RESTANTES] = actuales - 1
+                consumida = true
+            }
+        }
+        return consumida
+    }
+
+    private companion object {
+        // Un solo DataStore por archivo en toda la app (regla de DataStore).
+        val dataStore = crearDataStore("miratela_ia")
+    }
+}
+
+class IaException(message: String) : Exception(message)
+
+/**
+ * Asset de cada prenda del catálogo, con el mismo nombre para todas:
+ * desde la v8, seis prendas llevan una foto de producto realista
+ * (ver [idsConFotoReal] en Catalogo.kt) y el resto un dibujo sencillo
+ * con su color y tipo. Es esta imagen la que se manda a FASHN.
+ * En el proyecto multiplataforma los assets viven como recursos Compose
+ * en composeResources/files/prendas/.
+ */
+fun rutaAssetPrenda(prenda: Prenda): String =
+    "prendas/prenda-" + prenda.id.toString().padStart(2, '0') + ".png"
+
+/** Categoría que entiende la API tryon-v1.6 de FASHN. */
+fun categoriaFashn(prenda: Prenda): String = when (prenda.tipo) {
+    TipoPrenda.PANTALON -> "bottoms"
+    TipoPrenda.ARRIBA -> "tops"
+    TipoPrenda.COMPLETA -> "one-pieces"
+}
+
+/**
+ * Manda la foto de frente y el asset de la prenda a la Cloud Function
+ * configurada en Ajustes. La función es la única que conoce la clave de
+ * FASHN. Se usa Ktor (multiplataforma) en vez de HttpURLConnection, que
+ * solo existía en Android.
+ */
+@OptIn(ExperimentalEncodingApi::class, ExperimentalResourceApi::class)
+suspend fun pedirPruebaIa(
+    servidorUrl: String,
+    perfil: Perfil,
+    prenda: Prenda
+): ImageBitmap = withContext(Dispatchers.IO) {
+    val urlTexto = servidorUrl.trim()
+    if (urlTexto.isBlank()) {
+        throw IaException("Falta configurar el servidor: pega su URL en Ajustes.")
+    }
+    if (!urlTexto.startsWith("https://", ignoreCase = true)) {
+        throw IaException("La URL del servidor debe empezar por https://")
+    }
+
+    // Prepara la foto de frente para FASHN: aplica la rotación elegida en
+    // «Mi yo», limita el lado mayor a 1296 px y la comprime en JPEG
+    // (la preparación en sí es de plataforma: Bitmap / UIImage).
+    val bytesFoto = leerBytesArchivo(perfil.fotoFrente)
+        ?: throw IaException("Primero guarda tu foto de frente en «Mi yo».")
+    val fotoPersona = try {
+        prepararFotoPersona(bytesFoto, perfil.rotacionFoto)
+    } catch (e: IaException) {
+        throw e
+    } catch (_: Exception) {
+        throw IaException("No se pudo leer tu foto de frente.")
+    }
+
+    val fotoPrenda = try {
+        Res.readBytes("files/${rutaAssetPrenda(prenda)}")
+    } catch (_: Exception) {
+        throw IaException("No se encontró la imagen de ejemplo de esta prenda.")
+    }
+
+    val cuerpo = buildJsonObject {
+        put("personImageBase64", Base64.encode(fotoPersona))
+        put("personImageMimeType", "image/jpeg")
+        put("garmentImageBase64", Base64.encode(fotoPrenda))
+        put("garmentImageMimeType", "image/png")
+        put("category", categoriaFashn(prenda))
+    }.toString()
+
+    try {
+        val respuesta = clienteHttp.post(urlTexto) {
+            contentType(ContentType.Application.Json)
+            setBody(cuerpo)
+        }
+        val codigo = respuesta.status.value
+        val texto = try {
+            respuesta.bodyAsText()
+        } catch (_: Exception) {
+            ""
+        }
+
+        val json = try {
+            Json.parseToJsonElement(texto).jsonObject
+        } catch (_: Exception) {
+            null
+        }
+
+        if (codigo !in 200..299) {
+            val detalle = json?.get("error")?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() }
+            throw IaException(
+                detalle ?: "El servidor respondió con un error ($codigo). Revisa la URL de Ajustes."
+            )
+        }
+
+        val base64 = listOf("resultImageBase64", "imageBase64", "outputBase64")
+            .firstNotNullOfOrNull { clave ->
+                json?.get(clave)?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            }
+            ?: throw IaException("El servidor no devolvió la imagen de la prueba.")
+
+        val limpio = base64.substringAfter(",", base64).trim()
+        val bytes = try {
+            Base64.decode(limpio)
+        } catch (_: Exception) {
+            throw IaException("La imagen que devolvió el servidor no se pudo leer.")
+        }
+        bytes.aImageBitmap()
+            ?: throw IaException("La imagen que devolvió el servidor no se pudo abrir.")
+    } catch (e: IaException) {
+        throw e
+    } catch (e: Exception) {
+        throw IaException("No se pudo conectar con el servidor. Revisa internet y la URL de Ajustes.")
+    }
+}

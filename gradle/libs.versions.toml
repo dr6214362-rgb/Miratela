@@ -1,0 +1,60 @@
+[versions]
+# Mismas versiones base que funcionaron en Clikyamor (builds 13/14):
+# Kotlin 2.0.21 + Compose Multiplatform 1.7.3. El arreglo de pila
+# -Xss256m para el enlazado iOS va en codemagic.yaml desde el principio.
+kotlin = "2.0.21"
+compose-plugin = "1.7.3"
+agp = "8.7.3"
+
+android-minSdk = "26"
+# La app Android publicada usa SDK 36 con AGP 8.5.2 en su proyecto propio;
+# en este portado se compila con SDK 35 (máximo que acepta AGP 8.7.3 sin
+# avisos). Sin impacto funcional para Miratela. Ver LEEME.md.
+android-compileSdk = "35"
+android-targetSdk = "35"
+
+androidx-activityCompose = "1.9.3"
+kotlinx-coroutines = "1.9.0"
+kotlinx-datetime = "0.6.1"
+kotlinx-serialization = "1.7.3"
+ktor = "3.0.3"
+coil = "3.0.4"
+datastore = "1.1.1"
+okio = "3.9.1"
+
+[libraries]
+androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activityCompose" }
+
+kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinx-coroutines" }
+kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "kotlinx-coroutines" }
+kotlinx-datetime = { module = "org.jetbrains.kotlinx:kotlinx-datetime", version.ref = "kotlinx-datetime" }
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
+
+ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
+ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
+ktor-client-darwin = { module = "io.ktor:ktor-client-darwin", version.ref = "ktor" }
+ktor-client-content-negotiation = { module = "io.ktor:ktor-client-content-negotiation", version.ref = "ktor" }
+ktor-serialization-kotlinx-json = { module = "io.ktor:ktor-serialization-kotlinx-json", version.ref = "ktor" }
+
+# Coil 3 (multiplataforma): sustituye al Coil 2 de la app Android.
+coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
+coil-network-ktor3 = { module = "io.coil-kt.coil3:coil-network-ktor3", version.ref = "coil" }
+
+# DataStore Preferences multiplataforma (mismo formato de archivo que el
+# DataStore de Android: los datos de la app publicada se conservan).
+datastore-preferences-core = { module = "androidx.datastore:datastore-preferences-core", version.ref = "datastore" }
+datastore-core-okio = { module = "androidx.datastore:datastore-core-okio", version.ref = "datastore" }
+
+okio = { module = "com.squareup.okio:okio", version.ref = "okio" }
+
+# Iconos Material (Home, Person, Checkroom, CompareArrows, Settings):
+# el artefacto de JetBrains, versionado como el plugin de Compose.
+compose-material-icons-extended = { module = "org.jetbrains.compose.material:material-icons-extended", version.ref = "compose-plugin" }
+
+[plugins]
+kotlinMultiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
+kotlinAndroid = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+androidApplication = { id = "com.android.application", version.ref = "agp" }
+jetbrainsCompose = { id = "org.jetbrains.compose", version.ref = "compose-plugin" }
+compose-compiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+kotlinx-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }

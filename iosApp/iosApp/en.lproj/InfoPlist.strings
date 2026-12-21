@@ -1,0 +1,5 @@
+"NSCameraUsageDescription" = "Miratela can use the camera so you can take your full-body 'My self' photo. The photo is stored only on your iPhone.";
+"NSPhotoLibraryUsageDescription" = "Miratela needs access to your photos so you can choose your 'My self' photos and screenshots of garments you want to try on. Everything is stored only on your iPhone.";
+"NSPhotoLibraryAddUsageDescription" = "Miratela saves your try-on pictures (your photo wearing the garment) to your photo library when you tap 'Save try-on'.";
+"CFBundleDisplayName" = "Miratela";
+"CFBundleName" = "Miratela";

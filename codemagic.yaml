@@ -1,0 +1,66 @@
+# Miratela iOS -> TestFlight (Codemagic)
+#
+# Mismo flujo que funcionó con Clikyamor (builds 13 y 14), adaptado a
+# Miratela:
+# - bundle id com.dieguito.miratela (el perfil de firma se CREA solo en la
+#   primera compilación con fetch-signing-files --create).
+# - El arreglo de pila JAVA_TOOL_OPTIONS="-Xss256m" va en el paso de
+#   Gradle DESDE EL PRINCIPIO (en Clikyamor costó las builds 10-12).
+# - La integración de App Store Connect se llama «Codemagic» (la misma
+#   clave API de Clikyamor) y el grupo de variables «signing» trae
+#   CERTIFICATE_PRIVATE_KEY (la clave del certificado de distribución).
+workflows:
+  miratela-ios-testflight:
+    name: Miratela iOS -> TestFlight
+    max_build_duration: 120
+    instance_type: mac_mini_m2
+    integrations:
+      app_store_connect: Codemagic
+    environment:
+      groups:
+        - signing
+      vars:
+        APP_STORE_APPLE_ID: 6849966210
+        BUNDLE_ID: com.dieguito.miratela
+        XCODE_WORKSPACE: iosApp/iosApp.xcworkspace
+        XCODE_SCHEME: iosApp
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Fetch or create signing files
+        script: |
+          keychain initialize
+          app-store-connect fetch-signing-files "$BUNDLE_ID" \
+            --type IOS_APP_STORE \
+            --certificate-key=@env:CERTIFICATE_PRIVATE_KEY \
+            --create
+          keychain add-certificates
+      - name: Build Kotlin framework
+        script: |
+          export JAVA_TOOL_OPTIONS="-Xss256m"
+          ./gradlew :composeApp:linkReleaseFrameworkIosArm64
+      - name: Set up code signing settings on Xcode project
+        script: |
+          xcode-project use-profiles
+      - name: Increment build number
+        script: |
+          LATEST_BUILD_NUMBER=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID")
+          if [ -z "$LATEST_BUILD_NUMBER" ]; then
+            BUILD_NUMBER=1
+          else
+            BUILD_NUMBER=$((LATEST_BUILD_NUMBER + 1))
+          fi
+          echo "Build number: $BUILD_NUMBER"
+          cd iosApp && agvtool new-version -all "$BUILD_NUMBER"
+      - name: Build ipa for distribution
+        script: |
+          xcode-project build-ipa \
+            --workspace "$XCODE_WORKSPACE" \
+            --scheme "$XCODE_SCHEME"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true

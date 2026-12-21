@@ -1,0 +1,22 @@
+*.iml
+.gradle
+/local.properties
+/.idea
+.DS_Store
+build
+captures
+.externalNativeBuild
+.cxx
+
+# Firma de Android: NUNCA subir (contraseñas y keystores solo en el PC)
+keystore.properties
+signing.properties
+*.keystore
+*.jks
+
+# Xcode / iOS
+iosApp/Pods
+iosApp/build
+xcuserdata
+DerivedData
+*.xcuserstate
