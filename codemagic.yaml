@@ -27,6 +27,11 @@ workflows:
       xcode: latest
       cocoapods: default
     scripts:
+      - name: Check Xcode project (diagnostico)
+        script: |
+          ls -la iosApp
+          xcodebuild -list -workspace "$XCODE_WORKSPACE"
+          xcodebuild -workspace "$XCODE_WORKSPACE" -scheme "$XCODE_SCHEME" -showBuildSettings | head -30
       - name: Fetch or create signing files
         script: |
           keychain initialize
@@ -53,6 +58,10 @@ workflows:
           fi
           echo "Build number: $BUILD_NUMBER"
           cd iosApp && agvtool new-version -all "$BUILD_NUMBER"
+      - name: Check despues de use-profiles (diagnostico)
+        script: |
+          xcodebuild -list -workspace "$XCODE_WORKSPACE"
+          xcodebuild -workspace "$XCODE_WORKSPACE" -scheme "$XCODE_SCHEME" -showBuildSettings | head -30
       - name: Build ipa for distribution
         script: |
           xcode-project build-ipa \
