@@ -1,6 +1,7 @@
 package com.dieguito.miratela
 
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -18,6 +19,9 @@ import io.ktor.serialization.kotlinx.json.json
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlinx.coroutines.Dispatchers
+import kotlinx.datetime.Clock
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -31,6 +35,9 @@ import org.jetbrains.compose.resources.ExperimentalResourceApi
 
 /** Número de pruebas con IA que trae gratis cada instalación del prototipo. */
 const val PRUEBAS_IA_GRATIS_INICIALES = 5
+
+/** Pruebas al mes que incluye la suscripción Premium. */
+const val PRUEBAS_PREMIUM_MES = 60
 
 /** Servidor de IA de Miratela (Cloud Function tryOn). Viene fijo en la app:
  * el usuario no tiene que pegar ninguna URL. */
@@ -60,8 +67,19 @@ data class IaConfig(
     /** URL completa de la Cloud Function `tryOn`; por defecto, la de Miratela. */
     val servidorUrl: String = URL_SERVIDOR_IA,
     /** Pruebas de IA restantes en ESTA instalación. */
-    val pruebasGratisRestantes: Int = PRUEBAS_IA_GRATIS_INICIALES
-)
+    val pruebasGratisRestantes: Int = PRUEBAS_IA_GRATIS_INICIALES,
+    /** Pruebas compradas con packs y aún no usadas (no caducan). */
+    val pruebasCompradas: Int = 0,
+    /** True si la suscripción Premium está activa. */
+    val premiumActivo: Boolean = false,
+    /** Pruebas del cupo Premium que quedan en el mes en curso. */
+    val pruebasPremiumRestantes: Int = 0
+) {
+    /** Total de pruebas que el usuario puede hacer ahora mismo. */
+    val pruebasDisponibles: Int
+        get() = pruebasGratisRestantes + pruebasCompradas +
+            if (premiumActivo) pruebasPremiumRestantes else 0
+}
 
 /**
  * Guarda solo la URL del servidor y el contador local de pruebas.
@@ -72,14 +90,36 @@ class IaStore {
     private object Keys {
         val SERVIDOR_URL = stringPreferencesKey("servidor_ia_url")
         val PRUEBAS_RESTANTES = intPreferencesKey("pruebas_ia_restantes")
+        val PRUEBAS_COMPRADAS = intPreferencesKey("pruebas_compradas")
+        val PREMIUM_ACTIVO = booleanPreferencesKey("premium_activo")
+        val PREMIUM_MES = stringPreferencesKey("premium_mes")
+        val PRUEBAS_PREMIUM = intPreferencesKey("pruebas_premium_restantes")
+    }
+
+    /** Mes en curso como «aaaa-mm»: el cupo Premium se renueva al cambiar. */
+    private fun mesActual(): String {
+        val ahora = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
+        return "${ahora.year}-${ahora.monthNumber.toString().padStart(2, '0')}"
     }
 
     val config: Flow<IaConfig> = dataStore.data.map { prefs ->
+        val premium = prefs[Keys.PREMIUM_ACTIVO] ?: false
+        // Al cambiar de mes, el cupo Premium se renueva entero.
+        val premiumRestantes = when {
+            !premium -> 0
+            prefs[Keys.PREMIUM_MES] != mesActual() -> PRUEBAS_PREMIUM_MES
+            else -> (prefs[Keys.PRUEBAS_PREMIUM] ?: PRUEBAS_PREMIUM_MES)
+                .coerceAtLeast(0)
+        }
         IaConfig(
             servidorUrl = prefs[Keys.SERVIDOR_URL]?.takeIf { it.isNotBlank() } ?: URL_SERVIDOR_IA,
             pruebasGratisRestantes =
                 (prefs[Keys.PRUEBAS_RESTANTES] ?: PRUEBAS_IA_GRATIS_INICIALES)
-                    .coerceAtLeast(0)
+                    .coerceAtLeast(0),
+            pruebasCompradas = (prefs[Keys.PRUEBAS_COMPRADAS] ?: 0)
+                .coerceAtLeast(0),
+            premiumActivo = premium,
+            pruebasPremiumRestantes = premiumRestantes
         )
     }
 
@@ -88,20 +128,68 @@ class IaStore {
     }
 
     /**
-     * Descuenta una prueba solo si quedaba alguna. Devuelve true si se pudo
-     * descontar. La interfaz llama a esto únicamente cuando FASHN ya ha
-     * devuelto una imagen buena, para no gastar una prueba por un error.
+     * Descuenta una prueba solo si quedaba alguna, en este orden: gratis,
+     * cupo Premium del mes y pruebas compradas. Devuelve true si se pudo
+     * descontar. La interfaz llama a esto únicamente cuando el servidor ya
+     * ha devuelto una imagen buena, para no gastar una prueba por un error.
      */
     suspend fun consumirPruebaSiQueda(): Boolean {
         var consumida = false
         dataStore.edit { prefs ->
-            val actuales = prefs[Keys.PRUEBAS_RESTANTES] ?: PRUEBAS_IA_GRATIS_INICIALES
-            if (actuales > 0) {
-                prefs[Keys.PRUEBAS_RESTANTES] = actuales - 1
-                consumida = true
+            val gratis = prefs[Keys.PRUEBAS_RESTANTES]
+                ?: PRUEBAS_IA_GRATIS_INICIALES
+            val premium = prefs[Keys.PREMIUM_ACTIVO] ?: false
+            val mes = mesActual()
+            val premiumRestantes = when {
+                !premium -> 0
+                prefs[Keys.PREMIUM_MES] != mes -> PRUEBAS_PREMIUM_MES
+                else -> prefs[Keys.PRUEBAS_PREMIUM] ?: PRUEBAS_PREMIUM_MES
+            }
+            val compradas = prefs[Keys.PRUEBAS_COMPRADAS] ?: 0
+            when {
+                gratis > 0 -> {
+                    prefs[Keys.PRUEBAS_RESTANTES] = gratis - 1
+                    consumida = true
+                }
+                premiumRestantes > 0 -> {
+                    prefs[Keys.PREMIUM_MES] = mes
+                    prefs[Keys.PRUEBAS_PREMIUM] = premiumRestantes - 1
+                    consumida = true
+                }
+                compradas > 0 -> {
+                    prefs[Keys.PRUEBAS_COMPRADAS] = compradas - 1
+                    consumida = true
+                }
             }
         }
         return consumida
+    }
+
+    /** Suma las pruebas de un pack comprado (10 o 40). */
+    suspend fun sumarPruebasCompradas(cantidad: Int) {
+        dataStore.edit { prefs ->
+            prefs[Keys.PRUEBAS_COMPRADAS] =
+                (prefs[Keys.PRUEBAS_COMPRADAS] ?: 0) + cantidad
+        }
+    }
+
+    /**
+     * Marca si la suscripción Premium está activa según la tienda
+     * (Google Play en Android, App Store en iOS). Al activarse (o al
+     * cambiar de mes) el cupo vuelve a 60.
+     */
+    suspend fun aplicarPremium(activo: Boolean) {
+        dataStore.edit { prefs ->
+            val estabaActivo = prefs[Keys.PREMIUM_ACTIVO] ?: false
+            prefs[Keys.PREMIUM_ACTIVO] = activo
+            if (activo && (!estabaActivo || prefs[Keys.PREMIUM_MES] != mesActual())) {
+                prefs[Keys.PREMIUM_MES] = mesActual()
+                prefs[Keys.PRUEBAS_PREMIUM] = PRUEBAS_PREMIUM_MES
+            }
+            if (!activo) {
+                prefs[Keys.PRUEBAS_PREMIUM] = 0
+            }
+        }
     }
 
     private companion object {

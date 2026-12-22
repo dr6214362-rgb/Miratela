@@ -250,6 +250,12 @@ private fun MiratelaApp(store: PerfilStore, iaStore: IaStore) {
     // pestañas, así que se deja Navigation Compose (solo era de Android).
     var ruta by remember { mutableStateOf("inicio") }
     val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    // Compras dentro de la app (Premium y packs): el gestor se conecta
+    // solo al abrir la app y sus avisos llegan por el snackbar.
+    val compras = rememberGestorCompras(iaStore) { mensaje ->
+        scope.launch { snackbar.showSnackbar(mensaje) }
+    }
     // Ajustes del Probador: estado de sesión, compartido por toda la app.
     var ajuste by remember { mutableStateOf(AjustePrenda()) }
     // Vista elegida (frente/lado/espaldas) y zoom de la foto (v6): también
@@ -306,6 +312,7 @@ private fun MiratelaApp(store: PerfilStore, iaStore: IaStore) {
                 "probador" -> PantallaProbador(
                     store = store,
                     iaStore = iaStore,
+                    compras = compras,
                     snackbar = snackbar,
                     ajuste = ajuste,
                     onAjusteChange = { ajuste = it },
@@ -317,13 +324,14 @@ private fun MiratelaApp(store: PerfilStore, iaStore: IaStore) {
                 "compara" -> PantallaCompara(
                     store = store,
                     iaStore = iaStore,
+                    compras = compras,
                     snackbar = snackbar,
                     vista = vista,
                     onVistaChange = cambiarVista,
                     zoomFoto = zoomFoto,
                     onZoomChange = { zoomFoto = it }
                 )
-                else -> PantallaAjustes(iaStore, snackbar)
+                else -> PantallaAjustes(iaStore, compras, snackbar)
             }
         }
     }
@@ -649,7 +657,11 @@ private fun PantallaMiYo(store: PerfilStore, snackbar: SnackbarHostState) {
 /* ---------------- Ajustes: servidor de IA (v7) ---------------- */
 
 @Composable
-private fun PantallaAjustes(iaStore: IaStore, snackbar: SnackbarHostState) {
+private fun PantallaAjustes(
+    iaStore: IaStore,
+    compras: GestorCompras,
+    snackbar: SnackbarHostState
+) {
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val config by iaStore.config.collectAsState(initial = IaConfig())
@@ -706,7 +718,44 @@ private fun PantallaAjustes(iaStore: IaStore, snackbar: SnackbarHostState) {
             },
             modifier = Modifier.fillMaxWidth()
         ) { Text("Guardar URL") }
-        Text("Te quedan ${config.pruebasGratisRestantes} de $PRUEBAS_IA_GRATIS_INICIALES pruebas de IA gratis en esta instalación.")
+        Text("Te quedan ${config.pruebasDisponibles} pruebas de IA en esta instalación.")
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Premium y packs", fontWeight = FontWeight.Bold)
+                Text(
+                    "Tienes $PRUEBAS_IA_GRATIS_INICIALES pruebas con IA gratis. " +
+                        "Cuando se te acaben, puedes seguir con Premium " +
+                        "(60 pruebas al mes por 5,99 €) o con packs sueltos: " +
+                        "10 pruebas por 1,99 € y 40 pruebas por 5,99 €."
+                )
+                if (config.premiumActivo) {
+                    Text(
+                        "Ya eres Premium: te quedan " +
+                            "${config.pruebasPremiumRestantes} pruebas este mes."
+                    )
+                } else {
+                    Button(
+                        onClick = { compras.comprar(ProductosTienda.PREMIUM) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Hacerme Premium · 5,99 €/mes") }
+                }
+                OutlinedButton(
+                    onClick = { compras.comprar(ProductosTienda.PACK_10) },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Pack 10 pruebas · 1,99 €") }
+                OutlinedButton(
+                    onClick = { compras.comprar(ProductosTienda.PACK_40) },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Pack 40 pruebas · 5,99 €") }
+                OutlinedButton(
+                    onClick = { compras.restaurar() },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Restaurar compras") }
+            }
+        }
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp)) {
                 Text("Privacidad y clave", fontWeight = FontWeight.Bold)
@@ -786,6 +835,7 @@ private fun PantallaAjustes(iaStore: IaStore, snackbar: SnackbarHostState) {
 @Composable
 private fun TarjetaPruebaIa(
     iaStore: IaStore,
+    compras: GestorCompras,
     snackbar: SnackbarHostState,
     perfil: Perfil,
     prenda: Prenda
@@ -806,15 +856,15 @@ private fun TarjetaPruebaIa(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text("Prueba realista con IA", fontWeight = FontWeight.Bold)
-                Text("Te quedan ${iaConfig.pruebasGratisRestantes} de $PRUEBAS_IA_GRATIS_INICIALES pruebas de IA gratis.")
+                Text("Te quedan ${iaConfig.pruebasDisponibles} pruebas de IA.")
                 when {
                     iaConfig.servidorUrl.isBlank() -> Text(
                         "El servidor de IA no está configurado en esta versión de la app."
                     )
-                    iaConfig.pruebasGratisRestantes <= 0 -> Text(
-                        "Has usado tus 5 pruebas gratis 🎉 Muy pronto podrás seguir " +
-                            "probándote ropa con Premium (60 pruebas/mes · 5,99 €/mes) " +
-                            "o con un pack: 10 pruebas · 1,99 € / 40 pruebas · 5,99 €."
+                    iaConfig.pruebasDisponibles <= 0 -> Text(
+                        "Ya no te quedan pruebas de IA. Sigue con Premium " +
+                            "(60 pruebas al mes · 5,99 €/mes) o compra un " +
+                            "pack: 10 pruebas · 1,99 € / 40 pruebas · 5,99 €."
                     )
                     perfil.fotoFrente.isBlank() -> Text(
                         "Primero guarda tu foto de frente en «Mi yo»."
@@ -849,10 +899,29 @@ private fun TarjetaPruebaIa(
                     },
                     enabled = !iaCargando &&
                         iaConfig.servidorUrl.isNotBlank() &&
-                        iaConfig.pruebasGratisRestantes > 0 &&
+                        iaConfig.pruebasDisponibles > 0 &&
                         perfil.fotoFrente.isNotBlank(),
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Probar con IA (realista)") }
+
+                if (iaConfig.pruebasDisponibles <= 0) {
+                    Button(
+                        onClick = { compras.comprar(ProductosTienda.PREMIUM) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Hacerme Premium · 5,99 €/mes") }
+                    OutlinedButton(
+                        onClick = { compras.comprar(ProductosTienda.PACK_10) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Pack 10 pruebas · 1,99 €") }
+                    OutlinedButton(
+                        onClick = { compras.comprar(ProductosTienda.PACK_40) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Pack 40 pruebas · 5,99 €") }
+                    OutlinedButton(
+                        onClick = { compras.restaurar() },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Restaurar compras") }
+                }
 
                 if (iaCargando) {
                     Row(
@@ -887,6 +956,7 @@ private fun TarjetaPruebaIa(
 private fun PantallaProbador(
     store: PerfilStore,
     iaStore: IaStore,
+    compras: GestorCompras,
     snackbar: SnackbarHostState,
     ajuste: AjustePrenda,
     onAjusteChange: (AjustePrenda) -> Unit,
@@ -1108,6 +1178,7 @@ private fun PantallaProbador(
 
             TarjetaPruebaIa(
                 iaStore = iaStore,
+                compras = compras,
                 snackbar = snackbar,
                 perfil = perfil,
                 prenda = prenda
@@ -1333,6 +1404,7 @@ private fun SimulacionVisual(
 private fun PantallaCompara(
     store: PerfilStore,
     iaStore: IaStore,
+    compras: GestorCompras,
     snackbar: SnackbarHostState,
     vista: VistaFoto,
     onVistaChange: (VistaFoto) -> Unit,
@@ -1445,6 +1517,7 @@ private fun PantallaCompara(
             }
             TarjetaPruebaIa(
                 iaStore = iaStore,
+                compras = compras,
                 snackbar = snackbar,
                 perfil = perfil,
                 prenda = prenda
