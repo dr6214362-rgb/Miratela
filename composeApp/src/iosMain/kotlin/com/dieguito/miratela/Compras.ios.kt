@@ -14,10 +14,8 @@ import platform.Foundation.NSError
 import platform.StoreKit.SKPayment
 import platform.StoreKit.SKPaymentQueue
 import platform.StoreKit.SKPaymentTransaction
+import platform.StoreKit.SKPaymentTransactionState
 import platform.StoreKit.SKPaymentTransactionObserverProtocol
-import platform.StoreKit.SKPaymentTransactionStateFailed
-import platform.StoreKit.SKPaymentTransactionStatePurchased
-import platform.StoreKit.SKPaymentTransactionStateRestored
 import platform.StoreKit.SKProduct
 import platform.StoreKit.SKProductsRequest
 import platform.StoreKit.SKProductsRequestDelegateProtocol
@@ -148,15 +146,15 @@ private class ComprasStoreKit(
         updatedTransactions.forEach { elemento ->
             val transaccion = elemento as? SKPaymentTransaction ?: return@forEach
             when (transaccion.transactionState) {
-                SKPaymentTransactionStatePurchased -> {
+                SKPaymentTransactionState.SKPaymentTransactionStatePurchased -> {
                     aplicarCompra(transaccion, esRestaurada = false)
                     queue.finishTransaction(transaccion)
                 }
-                SKPaymentTransactionStateRestored -> {
+                SKPaymentTransactionState.SKPaymentTransactionStateRestored -> {
                     aplicarCompra(transaccion, esRestaurada = true)
                     queue.finishTransaction(transaccion)
                 }
-                SKPaymentTransactionStateFailed -> {
+                SKPaymentTransactionState.SKPaymentTransactionStateFailed -> {
                     // Apple ya enseña su propio mensaje de error o de
                     // cancelación; aquí solo se cierra la transacción.
                     queue.finishTransaction(transaccion)
