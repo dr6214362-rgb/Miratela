@@ -223,3 +223,31 @@ suspend fun pedirPruebaIa(
         throw IaException("No se pudo conectar con el servidor. Revisa internet y la URL de Ajustes.")
     }
 }
+
+/**
+ * Manda un comentario del usuario al servidor de Miratela (función
+ * «feedback», hermana de «tryOn»): es el mecanismo de comentarios dentro
+ * de la app, sin salir de ella. Devuelve true si el servidor lo guardó.
+ */
+suspend fun enviarFeedback(servidorUrl: String, mensaje: String): Boolean =
+    withContext(Dispatchers.Default) {
+        val base = servidorUrl.trim()
+        if (!base.startsWith("https://", ignoreCase = true)) return@withContext false
+        val urlFeedback = when {
+            base.endsWith("/tryOn") -> base.removeSuffix("/tryOn") + "/feedback"
+            base.endsWith("/tryOn/") -> base.removeSuffix("/tryOn/") + "/feedback"
+            else -> return@withContext false
+        }
+        val cuerpo = buildJsonObject {
+            put("message", mensaje.trim())
+        }.toString()
+        try {
+            val respuesta = clienteHttp.post(urlFeedback) {
+                contentType(ContentType.Application.Json)
+                setBody(cuerpo)
+            }
+            respuesta.status.value in 200..299
+        } catch (_: Exception) {
+            false
+        }
+    }

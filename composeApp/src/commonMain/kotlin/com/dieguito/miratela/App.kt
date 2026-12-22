@@ -377,6 +377,12 @@ private fun PantallaInicio(store: PerfilStore, snackbar: SnackbarHostState) {
                 Text("1. Ve a «Mi yo» y sube tu foto de cuerpo entero.")
                 Text("2. Entra en el Probador y elige una prenda.")
                 Text("3. Baja hasta abajo y pulsa «Probar con IA (realista)».")
+                Text(
+                    "Tienes 5 pruebas con IA gratis para probarte la ropa que quieras. " +
+                        "Cuando se te acaben, puedes seguir con Premium " +
+                        "(60 pruebas al mes por 5,99 €) o con packs sueltos: " +
+                        "10 pruebas por 1,99 € y 40 pruebas por 5,99 €."
+                )
             }
         }
 
@@ -712,12 +718,64 @@ private fun PantallaAjustes(iaStore: IaStore, snackbar: SnackbarHostState) {
                 )
             }
         }
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Contacto y ayuda", fontWeight = FontWeight.Bold)
+                Text(
+                    "¿Algo no funciona o tienes alguna duda? Cuéntanoslo " +
+                        "aquí mismo, sin salir de la app:"
+                )
+                var mensajeFeedback by remember { mutableStateOf("") }
+                OutlinedTextField(
+                    value = mensajeFeedback,
+                    onValueChange = { mensajeFeedback = it },
+                    label = { Text("Tu comentario o problema") },
+                    singleLine = false,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = {
+                        focusManager.clearFocus()
+                        val texto = mensajeFeedback.trim()
+                        scope.launch {
+                            val enviado = texto.length >= 3 &&
+                                enviarFeedback(config.servidorUrl, texto)
+                            if (enviado) {
+                                mensajeFeedback = ""
+                                snackbar.showSnackbar("Comentario enviado. ¡Gracias!")
+                            } else {
+                                snackbar.showSnackbar(
+                                    "No se pudo enviar. Escríbenos a hola@miratela.com"
+                                )
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Enviar comentario") }
+                Text(
+                    "Si lo prefieres, escríbenos a hola@miratela.com " +
+                        "y te ayudamos."
+                )
+                val abrirEnlace = rememberAbrirEnlace()
+                Button(
+                    onClick = {
+                        abrirEnlace(
+                            "mailto:hola@miratela.com" +
+                                "?subject=Ayuda%20con%20Miratela"
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Escribir un correo") }
+            }
+        }
     }
 }
 
 /* ---------------- Probador: catálogo local + silueta sobre la foto ---------------- */
 
-@Composable
 /**
  * Tarjeta de la prueba realista con IA (FASHN): la usan el Probador y
  * el Comparador, para poder probarte la prenda con IA desde las dos
@@ -753,8 +811,9 @@ private fun TarjetaPruebaIa(
                         "El servidor de IA no está configurado en esta versión de la app."
                     )
                     iaConfig.pruebasGratisRestantes <= 0 -> Text(
-                        "Ya has usado tus pruebas de IA gratis. Muy pronto: " +
-                            "Premium para seguir probándote ropa con IA."
+                        "Has usado tus 5 pruebas gratis 🎉 Muy pronto podrás seguir " +
+                            "probándote ropa con Premium (60 pruebas/mes · 5,99 €/mes) " +
+                            "o con un pack: 10 pruebas · 1,99 € / 40 pruebas · 5,99 €."
                     )
                     perfil.fotoFrente.isBlank() -> Text(
                         "Primero guarda tu foto de frente en «Mi yo»."
@@ -823,6 +882,7 @@ private fun TarjetaPruebaIa(
         }
 }
 
+@Composable
 private fun PantallaProbador(
     store: PerfilStore,
     iaStore: IaStore,
