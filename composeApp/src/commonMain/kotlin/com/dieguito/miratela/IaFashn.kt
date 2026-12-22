@@ -35,7 +35,7 @@ const val PRUEBAS_IA_GRATIS_INICIALES = 5
 /** Servidor de IA de Miratela (Cloud Function tryOn). Viene fijo en la app:
  * el usuario no tiene que pegar ninguna URL. */
 const val URL_SERVIDOR_IA =
-    "https://us-central1-miratela-7442e.cloudfunctions.net/tryOn"
+    "https://us-central1-miratela-7442e.cloudfunctions.net/tryOnGenlook"
 
 /** Cliente HTTP de la plataforma (OkHttp en Android, Darwin en iOS). */
 expect fun crearClienteHttp(): HttpClient
@@ -233,11 +233,14 @@ suspend fun enviarFeedback(servidorUrl: String, mensaje: String): Boolean =
     withContext(Dispatchers.Default) {
         val base = servidorUrl.trim()
         if (!base.startsWith("https://", ignoreCase = true)) return@withContext false
-        val urlFeedback = when {
-            base.endsWith("/tryOn") -> base.removeSuffix("/tryOn") + "/feedback"
-            base.endsWith("/tryOn/") -> base.removeSuffix("/tryOn/") + "/feedback"
+        val raiz = when {
+            base.endsWith("/tryOnGenlook") -> base.removeSuffix("/tryOnGenlook")
+            base.endsWith("/tryOnGenlook/") -> base.removeSuffix("/tryOnGenlook/")
+            base.endsWith("/tryOn") -> base.removeSuffix("/tryOn")
+            base.endsWith("/tryOn/") -> base.removeSuffix("/tryOn/")
             else -> return@withContext false
         }
+        val urlFeedback = raiz + "/feedback"
         val cuerpo = buildJsonObject {
             put("message", mensaje.trim())
         }.toString()

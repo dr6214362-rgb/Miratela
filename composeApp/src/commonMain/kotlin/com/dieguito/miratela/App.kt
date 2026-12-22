@@ -682,7 +682,7 @@ private fun PantallaAjustes(iaStore: IaStore, snackbar: SnackbarHostState) {
             value = urlServidor,
             onValueChange = { urlServidor = it },
             label = { Text("URL del servidor de IA") },
-            placeholder = { Text("https://.../tryOn") },
+            placeholder = { Text("https://.../tryOnGenlook") },
             singleLine = false,
             modifier = Modifier.fillMaxWidth()
         )
@@ -712,8 +712,9 @@ private fun PantallaAjustes(iaStore: IaStore, snackbar: SnackbarHostState) {
                 Text("Privacidad y clave", fontWeight = FontWeight.Bold)
                 Text(
                     "Al usar la prueba con IA, tu foto de frente y la imagen " +
-                        "de la prenda viajan al servidor configurado y a FASHN. " +
-                        "La clave de FASHN no se escribe nunca en la app: vive " +
+                        "de la prenda viajan al servidor de Miratela y al proveedor " +
+                        "de IA que genera la imagen. Las claves de la IA no se " +
+                        "escriben nunca en la app: viven " +
                         "guardada como secreto en el servidor."
                 )
             }
@@ -859,7 +860,7 @@ private fun TarjetaPruebaIa(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         CircularProgressIndicator()
-                        Text("FASHN está generando tu prueba… no cierres la app.")
+                        Text("La IA está generando tu prueba… no cierres la app.")
                     }
                 }
                 if (iaError.isNotBlank()) {
@@ -876,7 +877,7 @@ private fun TarjetaPruebaIa(
                             .aspectRatio(bitmap.width.toFloat() / bitmap.height.toFloat())
                             .clip(RoundedCornerShape(12.dp))
                     )
-                    Text("Imagen generada por FASHN desde tu foto de frente.")
+                    Text("Imagen generada por IA desde tu foto de frente.")
                 }
             }
         }
