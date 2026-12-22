@@ -43,6 +43,11 @@ import platform.darwin.NSObject
  *   contraseña del ID de Apple, así que lo lanza el usuario desde
  *   Ajustes o el paywall con «Restaurar compras».
  *
+ * La lógica vive en [ComprasStoreKit] (clase Kotlin normal) y los
+ * callbacks de Apple en [DelegadoStoreKit] (NSObject): Kotlin/Native no
+ * permite mezclar en una misma clase supertipos Kotlin y de Objective-C
+ * («Mixing Kotlin and Objective-C supertypes is not supported»).
+ *
  * Limitación conocida (v1, igual que en Android se confía en Google
  * Play): no hay validación del recibo en el servidor; el estado Premium
  * es el que entrega StoreKit en este dispositivo.
@@ -51,9 +56,7 @@ private class ComprasStoreKit(
     private val iaStore: IaStore,
     private val ambito: CoroutineScope,
     private val alAviso: (String) -> Unit
-) : NSObject(), GestorCompras,
-    SKPaymentTransactionObserverProtocol,
-    SKProductsRequestDelegateProtocol {
+) : GestorCompras {
 
     /** Productos ya devueltos por la App Store, listos para pagar. */
     private val productos = mutableMapOf<String, SKProduct>()
@@ -65,6 +68,12 @@ private class ComprasStoreKit(
      */
     private val peticiones = mutableListOf<SKProductsRequest>()
 
+    /**
+     * Delegado de StoreKit retenido por el gestor: StoreKit tampoco
+     * retiene al observador de la cola de pagos.
+     */
+    private val delegado = DelegadoStoreKit(this)
+
     private var iniciado = false
 
     /** Producto cuyo pago se pidió antes de tenerlo cargado. */
@@ -73,13 +82,13 @@ private class ComprasStoreKit(
     override fun iniciar() {
         if (iniciado) return
         iniciado = true
-        SKPaymentQueue.defaultQueue().addTransactionObserver(this)
+        SKPaymentQueue.defaultQueue().addTransactionObserver(delegado)
         cargarProductos()
     }
 
     private fun cargarProductos() {
         val peticion = SKProductsRequest(productIdentifiers = ProductosTienda.TODOS)
-        peticion.delegate = this
+        peticion.delegate = delegado
         peticiones.add(peticion)
         peticion.start()
     }
@@ -106,13 +115,14 @@ private class ComprasStoreKit(
         SKPaymentQueue.defaultQueue().restoreCompletedTransactions()
     }
 
-    // ------------------------------------------------ SKProductsRequest
+    // ------------------------------------- Respuestas de DelegadoStoreKit
 
-    override fun productsRequest(
+    /** Llega la respuesta de productos de la App Store. */
+    internal fun alRecibirProductos(
         request: SKProductsRequest,
-        didReceiveResponse: SKProductsResponse
+        respuesta: SKProductsResponse
     ) {
-        didReceiveResponse.products.forEach { elemento ->
+        respuesta.products.forEach { elemento ->
             val producto = elemento as? SKProduct ?: return@forEach
             producto.productIdentifier?.let { id ->
                 productos[id] = producto
@@ -131,19 +141,23 @@ private class ComprasStoreKit(
         }
     }
 
-    override fun requestDidFinish(request: SKRequest) {
+    /** Una petición de productos terminó (bien o ya respondida). */
+    internal fun alTerminarPeticion(request: SKRequest) {
         (request as? SKProductsRequest)?.let { peticiones.remove(it) }
     }
 
-    override fun request(request: SKRequest, didFailWithError: NSError) {
+    /** Una petición de productos falló: se descarta la compra en espera. */
+    internal fun alFallarPeticion(request: SKRequest) {
         (request as? SKProductsRequest)?.let { peticiones.remove(it) }
         compraPendiente = null
     }
 
-    // --------------------------------------- SKPaymentTransactionObserver
-
-    override fun paymentQueue(queue: SKPaymentQueue, updatedTransactions: List<*>) {
-        updatedTransactions.forEach { elemento ->
+    /** Llegan transacciones nuevas o actualizadas de la cola de pagos. */
+    internal fun alActualizarTransacciones(
+        queue: SKPaymentQueue,
+        transacciones: List<*>
+    ) {
+        transacciones.forEach { elemento ->
             val transaccion = elemento as? SKPaymentTransaction ?: return@forEach
             when (transaccion.transactionState) {
                 SKPaymentTransactionState.SKPaymentTransactionStatePurchased -> {
@@ -162,17 +176,6 @@ private class ComprasStoreKit(
                 else -> Unit // Purchasing / Deferred: se espera al final.
             }
         }
-    }
-
-    override fun paymentQueue(
-        queue: SKPaymentQueue,
-        restoreCompletedTransactionsFailedWithError: NSError
-    ) {
-        // Sin aviso: un fallo de red al restaurar no debe asustar.
-    }
-
-    override fun paymentQueueRestoreCompletedTransactionsFinished(queue: SKPaymentQueue) {
-        // Nada: cada compra restaurada ya llegó por updatedTransactions.
     }
 
     /**
@@ -199,6 +202,49 @@ private class ComprasStoreKit(
                 }
             }
         }
+    }
+}
+
+/**
+ * Delegado de StoreKit: solo traduce los callbacks de Apple a llamadas
+ * de [ComprasStoreKit]. Vive en su propia clase NSObject porque
+ * Kotlin/Native no permite que una clase herede a la vez de tipos
+ * Kotlin (la interfaz GestorCompras) y de tipos Objective-C.
+ */
+private class DelegadoStoreKit(
+    private val gestor: ComprasStoreKit
+) : NSObject(),
+    SKPaymentTransactionObserverProtocol,
+    SKProductsRequestDelegateProtocol {
+
+    override fun productsRequest(
+        request: SKProductsRequest,
+        didReceiveResponse: SKProductsResponse
+    ) {
+        gestor.alRecibirProductos(request, didReceiveResponse)
+    }
+
+    override fun requestDidFinish(request: SKRequest) {
+        gestor.alTerminarPeticion(request)
+    }
+
+    override fun request(request: SKRequest, didFailWithError: NSError) {
+        gestor.alFallarPeticion(request)
+    }
+
+    override fun paymentQueue(queue: SKPaymentQueue, updatedTransactions: List<*>) {
+        gestor.alActualizarTransacciones(queue, updatedTransactions)
+    }
+
+    override fun paymentQueue(
+        queue: SKPaymentQueue,
+        restoreCompletedTransactionsFailedWithError: NSError
+    ) {
+        // Sin aviso: un fallo de red al restaurar no debe asustar.
+    }
+
+    override fun paymentQueueRestoreCompletedTransactionsFinished(queue: SKPaymentQueue) {
+        // Nada: cada compra restaurada ya llegó por updatedTransactions.
     }
 }
 
