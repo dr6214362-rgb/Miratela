@@ -525,6 +525,11 @@ private fun TarjetaPruebaExterna(
     var cargando by remember(bytesPrenda) { mutableStateOf(false) }
     var resultado by remember(bytesPrenda) { mutableStateOf<ImageBitmap?>(null) }
     var error by remember(bytesPrenda) { mutableStateOf("") }
+    // Prueba en las 3 vistas de golpe: SOLO 1 prueba por las tres.
+    var cargando3 by remember(bytesPrenda) { mutableStateOf(false) }
+    var vistaEnCurso by remember(bytesPrenda) { mutableStateOf<VistaFoto?>(null) }
+    var resultados3 by remember(bytesPrenda) { mutableStateOf<Map<VistaFoto, ImageBitmap>>(emptyMap()) }
+    var avisos3 by remember(bytesPrenda) { mutableStateOf("") }
     val fotoVista = perfil.fotoDe(vista)
 
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -620,6 +625,51 @@ private fun TarjetaPruebaExterna(
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Probar con IA (realista)") }
 
+            OutlinedButton(
+                onClick = {
+                    scope.launch {
+                        cargando3 = true
+                        avisos3 = ""
+                        resultados3 = emptyMap()
+                        var alguna = false
+                        val fallos = mutableListOf<String>()
+                        for (v in VistaFoto.entries) {
+                            if (perfil.fotoDe(v).isBlank()) {
+                                fallos += "${v.etiqueta}: te falta esa foto en «Mi yo»."
+                                continue
+                            }
+                            vistaEnCurso = v
+                            try {
+                                val bmp = pedirPruebaIaExterna(
+                                    servidorUrl = iaConfig.servidorUrl,
+                                    perfil = perfil,
+                                    vista = v,
+                                    bytesPrenda = bytesPrenda,
+                                    mimePrenda = mimeDeImagen(bytesPrenda),
+                                    tipo = tipo
+                                )
+                                resultados3 = resultados3 + (v to bmp)
+                                alguna = true
+                            } catch (e: Exception) {
+                                fallos += "${v.etiqueta}: ${e.message ?: "no se pudo generar."}"
+                            }
+                        }
+                        vistaEnCurso = null
+                        if (alguna) {
+                            iaStore.consumirPruebaSiQueda()
+                            snackbar.showSnackbar("Tus 3 vistas están listas (1 prueba).")
+                        }
+                        avisos3 = fallos.joinToString("\n")
+                        cargando3 = false
+                    }
+                },
+                enabled = !cargando3 && !cargando &&
+                    iaConfig.servidorUrl.isNotBlank() &&
+                    iaConfig.pruebasDisponibles > 0 &&
+                    perfil.tieneAlgunaFoto,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Probar en las 3 vistas (1 prueba)") }
+
             if (iaConfig.pruebasDisponibles <= 0) {
                 Button(
                     onClick = { compras.comprar(ProductosTienda.PREMIUM) },
@@ -663,6 +713,30 @@ private fun TarjetaPruebaExterna(
                         .clip(RoundedCornerShape(12.dp))
                 )
                 Text("Imagen generada por IA desde tu foto ${vista.etiqueta.lowercase()}.")
+            }
+            if (cargando3) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CircularProgressIndicator()
+                    Text("Generando tus 3 vistas… ahora: ${vistaEnCurso?.etiqueta ?: ""}")
+                }
+            }
+            if (avisos3.isNotBlank()) {
+                Text(avisos3, color = Color.Gray)
+            }
+            resultados3.forEach { (v, bmp) ->
+                Text("Resultado · ${v.etiqueta}", fontWeight = FontWeight.Bold)
+                Image(
+                    bitmap = bmp,
+                    contentDescription = "Resultado realista ${v.etiqueta.lowercase()}",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(bmp.width.toFloat() / bmp.height.toFloat())
+                        .clip(RoundedCornerShape(12.dp))
+                )
             }
         }
     }
@@ -1047,6 +1121,12 @@ private fun TarjetaPruebaIa(
     var iaCargando by remember { mutableStateOf(false) }
     var iaResultado by remember { mutableStateOf<ImageBitmap?>(null) }
     var iaError by remember { mutableStateOf("") }
+    // Prueba en las 3 vistas de golpe (decisión de Dieguito, 2027-01-01):
+    // genera frente, lado y espaldas seguidas y gasta SOLO 1 prueba.
+    var iaCargando3 by remember { mutableStateOf(false) }
+    var iaVistaEnCurso by remember { mutableStateOf<VistaFoto?>(null) }
+    var iaResultados3 by remember { mutableStateOf<Map<VistaFoto, ImageBitmap>>(emptyMap()) }
+    var iaAvisos3 by remember { mutableStateOf("") }
 
         // Prueba realista con IA/FASHN (v7). A diferencia de la silueta,
         // esta manda la foto de la vista elegida y el asset de la prenda
@@ -1107,6 +1187,49 @@ private fun TarjetaPruebaIa(
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Probar con IA (realista)") }
 
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            iaCargando3 = true
+                            iaAvisos3 = ""
+                            iaResultados3 = emptyMap()
+                            var alguna = false
+                            val fallos = mutableListOf<String>()
+                            for (v in VistaFoto.entries) {
+                                if (perfil.fotoDe(v).isBlank()) {
+                                    fallos += "${v.etiqueta}: te falta esa foto en «Mi yo»."
+                                    continue
+                                }
+                                iaVistaEnCurso = v
+                                try {
+                                    val bmp = pedirPruebaIaVista(
+                                        servidorUrl = iaConfig.servidorUrl,
+                                        perfil = perfil,
+                                        prenda = prenda,
+                                        vista = v
+                                    )
+                                    iaResultados3 = iaResultados3 + (v to bmp)
+                                    alguna = true
+                                } catch (e: Exception) {
+                                    fallos += "${v.etiqueta}: ${e.message ?: "no se pudo generar."}"
+                                }
+                            }
+                            iaVistaEnCurso = null
+                            if (alguna) {
+                                iaStore.consumirPruebaSiQueda()
+                                snackbar.showSnackbar("Tus 3 vistas están listas (1 prueba).")
+                            }
+                            iaAvisos3 = fallos.joinToString("\n")
+                            iaCargando3 = false
+                        }
+                    },
+                    enabled = !iaCargando3 && !iaCargando &&
+                        iaConfig.servidorUrl.isNotBlank() &&
+                        iaConfig.pruebasDisponibles > 0 &&
+                        perfil.tieneAlgunaFoto,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Probar en las 3 vistas (1 prueba)") }
+
                 if (iaConfig.pruebasDisponibles <= 0) {
                     Button(
                         onClick = { compras.comprar(ProductosTienda.PREMIUM) },
@@ -1150,6 +1273,30 @@ private fun TarjetaPruebaIa(
                             .clip(RoundedCornerShape(12.dp))
                     )
                     Text("Imagen generada por IA desde tu foto ${vista.etiqueta.lowercase()}.")
+                }
+                if (iaCargando3) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator()
+                        Text("Generando tus 3 vistas… ahora: ${iaVistaEnCurso?.etiqueta ?: ""}")
+                    }
+                }
+                if (iaAvisos3.isNotBlank()) {
+                    Text(iaAvisos3, color = Color.Gray)
+                }
+                iaResultados3.forEach { (v, bmp) ->
+                    Text("Resultado · ${v.etiqueta}", fontWeight = FontWeight.Bold)
+                    Image(
+                        bitmap = bmp,
+                        contentDescription = "Resultado realista ${v.etiqueta.lowercase()}",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(bmp.width.toFloat() / bmp.height.toFloat())
+                            .clip(RoundedCornerShape(12.dp))
+                    )
                 }
             }
         }
