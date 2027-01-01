@@ -1035,7 +1035,7 @@ private fun PantallaProbador(
             }
             if (perfil.fotoFrente.isBlank()) {
                 Text(
-                    "⚠️ Para probártela con IA primero sube tu foto en la pestaña «Mi yo». ",
+                    "⚠️ Para probártela con IA primero sube tu foto en la pestaña «Mi yo».",
                     color = MaterialTheme.colorScheme.error,
                     fontWeight = FontWeight.Bold
                 )
