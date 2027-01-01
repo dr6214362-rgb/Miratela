@@ -250,12 +250,6 @@ private fun MiratelaApp(store: PerfilStore, iaStore: IaStore) {
     // pestañas, así que se deja Navigation Compose (solo era de Android).
     var ruta by remember { mutableStateOf("inicio") }
     val snackbar = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
-    // Compras dentro de la app (Premium y packs): el gestor se conecta
-    // solo al abrir la app y sus avisos llegan por el snackbar.
-    val compras = rememberGestorCompras(iaStore) { mensaje ->
-        scope.launch { snackbar.showSnackbar(mensaje) }
-    }
     // Ajustes del Probador: estado de sesión, compartido por toda la app.
     var ajuste by remember { mutableStateOf(AjustePrenda()) }
     // Vista elegida (frente/lado/espaldas) y zoom de la foto (v6): también
@@ -307,12 +301,11 @@ private fun MiratelaApp(store: PerfilStore, iaStore: IaStore) {
     ) { padding ->
         Box(modifier = Modifier.padding(padding)) {
             when (ruta) {
-                "inicio" -> PantallaInicio(store, snackbar)
+                "inicio" -> PantallaInicio(store, iaStore, snackbar, vista, cambiarVista)
                 "miyo" -> PantallaMiYo(store, snackbar)
                 "probador" -> PantallaProbador(
                     store = store,
                     iaStore = iaStore,
-                    compras = compras,
                     snackbar = snackbar,
                     ajuste = ajuste,
                     onAjusteChange = { ajuste = it },
@@ -324,33 +317,41 @@ private fun MiratelaApp(store: PerfilStore, iaStore: IaStore) {
                 "compara" -> PantallaCompara(
                     store = store,
                     iaStore = iaStore,
-                    compras = compras,
                     snackbar = snackbar,
                     vista = vista,
                     onVistaChange = cambiarVista,
                     zoomFoto = zoomFoto,
                     onZoomChange = { zoomFoto = it }
                 )
-                else -> PantallaAjustes(iaStore, compras, snackbar)
+                else -> PantallaAjustes(iaStore, snackbar)
             }
         }
     }
 }
 
-/* ---------------- Inicio: «Pruébate lo que sea» (simulado) ---------------- */
+/* ---------------- Inicio: «Pruébate lo que sea» ---------------- */
 
 @Composable
-private fun PantallaInicio(store: PerfilStore, snackbar: SnackbarHostState) {
+private fun PantallaInicio(
+    store: PerfilStore,
+    iaStore: IaStore,
+    snackbar: SnackbarHostState,
+    vista: VistaFoto,
+    onVistaChange: (VistaFoto) -> Unit
+) {
     val scope = rememberCoroutineScope()
     val perfil by store.perfil.collectAsState(initial = Perfil())
     var enlace by remember { mutableStateOf("") }
+    // Prenda externa lista para probar: los bytes de su foto y de dónde
+    // salió (enlace de una tienda o captura de la galería).
+    var bytesExterna by remember { mutableStateOf<ByteArray?>(null) }
+    var origenExterna by remember { mutableStateOf("") }
+    var descargando by remember { mutableStateOf(false) }
 
     val pickerCaptura = rememberSelectorFoto { bytes ->
         if (bytes != null) {
-            scope.launch {
-                store.sumarPendiente("Captura (sin tienda)")
-                snackbar.showSnackbar("Captura guardada en Pendientes. Disponible en la siguiente versión.")
-            }
+            bytesExterna = bytes
+            origenExterna = "Captura"
         }
     }
 
@@ -382,9 +383,9 @@ private fun PantallaInicio(store: PerfilStore, snackbar: SnackbarHostState) {
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text("Cómo funciona", fontWeight = FontWeight.Bold, color = Coral)
-                Text("1. Ve a «Mi yo» y sube tu foto de cuerpo entero.")
-                Text("2. Entra en el Probador y elige una prenda.")
-                Text("3. Baja hasta abajo y pulsa «Probar con IA (realista)».")
+                Text("1. Ve a «Mi yo» y sube tus fotos de cuerpo entero.")
+                Text("2. Pega aquí el enlace de una prenda o sube una captura, o elige una del catálogo en el Probador.")
+                Text("3. Pulsa «Probar con IA (realista)» y míratela puesta.")
                 Text(
                     "Tienes 5 pruebas con IA gratis para probarte la ropa que quieras. " +
                         "Cuando se te acaben, puedes seguir con Premium " +
@@ -403,49 +404,71 @@ private fun PantallaInicio(store: PerfilStore, snackbar: SnackbarHostState) {
         )
         Button(
             onClick = {
-                if (enlace.isNotBlank()) {
-                    val tienda = detectarTienda(enlace)
-                    val detalle = if (tienda != null) {
-                        "Enlace · $tienda"
-                    } else {
-                        "Enlace · tienda no reconocida"
-                    }
+                val texto = enlace.trim()
+                if (texto.isNotBlank() && !descargando) {
+                    descargando = true
                     scope.launch {
-                        store.sumarPendiente(detalle)
-                        snackbar.showSnackbar(
-                            if (tienda != null) {
-                                "Enlace de $tienda guardado en Pendientes."
-                            } else {
-                                "Enlace guardado en Pendientes (tienda no reconocida)."
-                            }
-                        )
+                        try {
+                            val (bytes, _) = descargarImagenDeEnlace(texto)
+                            bytesExterna = bytes
+                            origenExterna = detectarTienda(texto)?.let { "Enlace · $it" } ?: "Enlace"
+                            snackbar.showSnackbar("Foto de la prenda lista: elige el tipo y pruébatela.")
+                        } catch (e: IaException) {
+                            snackbar.showSnackbar(e.message ?: "No se pudo descargar la prenda.")
+                        } catch (e: Exception) {
+                            snackbar.showSnackbar("No se pudo descargar la prenda. Prueba con una captura.")
+                        } finally {
+                            descargando = false
+                        }
                     }
-                    enlace = ""
                 }
             },
+            enabled = enlace.isNotBlank() && !descargando,
             modifier = Modifier.fillMaxWidth()
-        ) { Text("Probar enlace (simulado)") }
+        ) { Text(if (descargando) "Buscando la prenda…" else "Buscar la prenda del enlace") }
 
         OutlinedButton(
             onClick = { pickerCaptura() },
             modifier = Modifier.fillMaxWidth()
-        ) { Text("Subir una captura (simulado)") }
+        ) { Text("Subir una captura") }
 
         // Diferenciación v5: Miratela también vale con ropa de segunda mano.
         OutlinedButton(
             onClick = {
                 scope.launch {
-                    store.sumarPendiente("Segunda mano · Vinted/Wallapop")
-                    snackbar.showSnackbar("Búsqueda de segunda mano guardada en Pendientes (Vinted/Wallapop).")
+                    snackbar.showSnackbar("Pega arriba el enlace del anuncio de Vinted o Wallapop, o sube una captura del anuncio.")
                 }
             },
             modifier = Modifier.fillMaxWidth()
-        ) { Text("Buscar de segunda mano (simulado)") }
+        ) { Text("Buscar de segunda mano") }
         Text(
             "¿Lo has visto en Vinted o Wallapop? Pruébatelo aquí antes de comprarlo: Miratela también vale con ropa de segunda mano.",
             style = MaterialTheme.typography.bodySmall,
             color = Color.Gray
         )
+
+        if (descargando) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CircularProgressIndicator()
+                Text("Descargando la foto de la prenda…")
+            }
+        }
+
+        bytesExterna?.let { bytes ->
+            TarjetaPruebaExterna(
+                iaStore = iaStore,
+                snackbar = snackbar,
+                perfil = perfil,
+                vista = vista,
+                onVistaChange = onVistaChange,
+                bytesPrenda = bytes,
+                origen = origenExterna,
+                onQuitar = { bytesExterna = null }
+            )
+        }
 
         if (perfil.pendientes > 0) {
             Card(modifier = Modifier.fillMaxWidth()) {
@@ -454,7 +477,6 @@ private fun PantallaInicio(store: PerfilStore, snackbar: SnackbarHostState) {
                     perfil.pendientesDetalle.lines()
                         .filter { it.isNotBlank() }
                         .forEach { Text("• $it") }
-                    Text("Se procesarán en la siguiente versión.")
                 }
             }
         }
@@ -463,6 +485,154 @@ private fun PantallaInicio(store: PerfilStore, snackbar: SnackbarHostState) {
             Column(modifier = Modifier.padding(14.dp)) {
                 Text("Cómo funciona", fontWeight = FontWeight.Bold)
                 Text("1. Crea tu «Mi yo» con tus fotos de cuerpo entero (frente, lado y espaldas).\n2. Elige una prenda en el Probador.\n3. Míratela puesta desde todos los lados y cambia de talla.\n4. Compárala puesta en 3 tiendas a la vez en «Compara» y mira dónde sale más barata.")
+            }
+        }
+    }
+}
+
+/**
+ * Tarjeta de prueba con IA para una prenda EXTERNA (de un enlace o una
+ * captura): enseña la foto de la prenda, deja elegir su tipo y la vista
+ * de «Mi yo» y genera la prueba realista. La prueba gratis solo se
+ * descuenta si llega una imagen buena, igual que en el Probador.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TarjetaPruebaExterna(
+    iaStore: IaStore,
+    snackbar: SnackbarHostState,
+    perfil: Perfil,
+    vista: VistaFoto,
+    onVistaChange: (VistaFoto) -> Unit,
+    bytesPrenda: ByteArray,
+    origen: String,
+    onQuitar: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val iaConfig by iaStore.config.collectAsState(initial = IaConfig())
+    var tipo by remember(bytesPrenda) { mutableStateOf(TipoPrenda.ARRIBA) }
+    var cargando by remember(bytesPrenda) { mutableStateOf(false) }
+    var resultado by remember(bytesPrenda) { mutableStateOf<ImageBitmap?>(null) }
+    var error by remember(bytesPrenda) { mutableStateOf("") }
+    val fotoVista = perfil.fotoDe(vista)
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Prenda lista · $origen", fontWeight = FontWeight.Bold)
+                OutlinedButton(onClick = onQuitar) { Text("Quitar") }
+            }
+            AsyncImage(
+                model = bytesPrenda,
+                contentDescription = "Foto de la prenda",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1.4f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFFF3E7E2))
+            )
+            Text("¿Qué tipo de prenda es?", fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = tipo == TipoPrenda.ARRIBA,
+                    onClick = { tipo = TipoPrenda.ARRIBA },
+                    label = { Text("De arriba") }
+                )
+                FilterChip(
+                    selected = tipo == TipoPrenda.PANTALON,
+                    onClick = { tipo = TipoPrenda.PANTALON },
+                    label = { Text("Pantalón") }
+                )
+                FilterChip(
+                    selected = tipo == TipoPrenda.COMPLETA,
+                    onClick = { tipo = TipoPrenda.COMPLETA },
+                    label = { Text("Completa") }
+                )
+            }
+            Text("¿Con qué foto te la pruebas?", fontWeight = FontWeight.Bold)
+            SelectorVista(vista, onVistaChange)
+            Text("Te quedan ${iaConfig.pruebasGratisRestantes} de $PRUEBAS_IA_GRATIS_INICIALES pruebas de IA gratis.")
+            when {
+                iaConfig.servidorUrl.isBlank() -> Text(
+                    "El servidor de IA no está configurado en esta versión de la app."
+                )
+                iaConfig.pruebasGratisRestantes <= 0 -> Text(
+                    "Has usado tus 5 pruebas gratis 🎉 Muy pronto podrás seguir " +
+                        "probándote ropa con Premium (60 pruebas/mes · 5,99 €/mes) " +
+                        "o con un pack: 10 pruebas · 1,99 € / 40 pruebas · 5,99 €."
+                )
+                fotoVista.isBlank() -> Text(
+                    "Primero guarda tu foto ${vista.etiqueta.lowercase()} en «Mi yo»."
+                )
+                else -> Text(
+                    "Usará tu foto ${vista.etiqueta.lowercase()} y la foto de esta prenda. Puede tardar un poco."
+                )
+            }
+            Button(
+                onClick = {
+                    scope.launch {
+                        cargando = true
+                        error = ""
+                        resultado = null
+                        try {
+                            resultado = pedirPruebaIaExterna(
+                                servidorUrl = iaConfig.servidorUrl,
+                                perfil = perfil,
+                                vista = vista,
+                                bytesPrenda = bytesPrenda,
+                                mimePrenda = mimeDeImagen(bytesPrenda),
+                                tipo = tipo
+                            )
+                            iaStore.consumirPruebaSiQueda()
+                            snackbar.showSnackbar("Prueba con IA lista.")
+                        } catch (e: IaException) {
+                            error = e.message ?: "No se pudo hacer la prueba con IA."
+                        } catch (e: Exception) {
+                            error = "No se pudo hacer la prueba con IA. Inténtalo otra vez."
+                        } finally {
+                            cargando = false
+                        }
+                    }
+                },
+                enabled = !cargando &&
+                    iaConfig.servidorUrl.isNotBlank() &&
+                    iaConfig.pruebasGratisRestantes > 0 &&
+                    fotoVista.isNotBlank(),
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Probar con IA (realista)") }
+
+            if (cargando) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CircularProgressIndicator()
+                    Text("La IA está generando tu prueba… no cierres la app.")
+                }
+            }
+            if (error.isNotBlank()) {
+                Text(error, color = MaterialTheme.colorScheme.error)
+            }
+            resultado?.let { bitmap ->
+                Text("Resultado con IA", fontWeight = FontWeight.Bold)
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = "Resultado realista de la prueba con IA",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(bitmap.width.toFloat() / bitmap.height.toFloat())
+                        .clip(RoundedCornerShape(12.dp))
+                )
+                Text("Imagen generada por IA desde tu foto ${vista.etiqueta.lowercase()}.")
             }
         }
     }
@@ -657,11 +827,7 @@ private fun PantallaMiYo(store: PerfilStore, snackbar: SnackbarHostState) {
 /* ---------------- Ajustes: servidor de IA (v7) ---------------- */
 
 @Composable
-private fun PantallaAjustes(
-    iaStore: IaStore,
-    compras: GestorCompras,
-    snackbar: SnackbarHostState
-) {
+private fun PantallaAjustes(iaStore: IaStore, snackbar: SnackbarHostState) {
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val config by iaStore.config.collectAsState(initial = IaConfig())
@@ -718,44 +884,7 @@ private fun PantallaAjustes(
             },
             modifier = Modifier.fillMaxWidth()
         ) { Text("Guardar URL") }
-        Text("Te quedan ${config.pruebasDisponibles} pruebas de IA en esta instalación.")
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text("Premium y packs", fontWeight = FontWeight.Bold)
-                Text(
-                    "Tienes $PRUEBAS_IA_GRATIS_INICIALES pruebas con IA gratis. " +
-                        "Cuando se te acaben, puedes seguir con Premium " +
-                        "(60 pruebas al mes por 5,99 €) o con packs sueltos: " +
-                        "10 pruebas por 1,99 € y 40 pruebas por 5,99 €."
-                )
-                if (config.premiumActivo) {
-                    Text(
-                        "Ya eres Premium: te quedan " +
-                            "${config.pruebasPremiumRestantes} pruebas este mes."
-                    )
-                } else {
-                    Button(
-                        onClick = { compras.comprar(ProductosTienda.PREMIUM) },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("Hacerme Premium · 5,99 €/mes") }
-                }
-                OutlinedButton(
-                    onClick = { compras.comprar(ProductosTienda.PACK_10) },
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("Pack 10 pruebas · 1,99 €") }
-                OutlinedButton(
-                    onClick = { compras.comprar(ProductosTienda.PACK_40) },
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("Pack 40 pruebas · 5,99 €") }
-                OutlinedButton(
-                    onClick = { compras.restaurar() },
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("Restaurar compras") }
-            }
-        }
+        Text("Te quedan ${config.pruebasGratisRestantes} de $PRUEBAS_IA_GRATIS_INICIALES pruebas de IA gratis en esta instalación.")
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp)) {
                 Text("Privacidad y clave", fontWeight = FontWeight.Bold)
@@ -829,16 +958,17 @@ private fun PantallaAjustes(
 /**
  * Tarjeta de la prueba realista con IA (FASHN): la usan el Probador y
  * el Comparador, para poder probarte la prenda con IA desde las dos
- * pantallas. Manda la foto DE FRENTE y la imagen de la prenda al
- * servidor de Miratela. El contador solo baja si llega una imagen buena.
+ * pantallas. Manda la foto de la VISTA elegida (frente, lado o
+ * espaldas) y la imagen de la prenda al servidor de Miratela. El
+ * contador solo baja si llega una imagen buena.
  */
 @Composable
 private fun TarjetaPruebaIa(
     iaStore: IaStore,
-    compras: GestorCompras,
     snackbar: SnackbarHostState,
     perfil: Perfil,
-    prenda: Prenda
+    prenda: Prenda,
+    vista: VistaFoto
 ) {
     val scope = rememberCoroutineScope()
     val iaConfig by iaStore.config.collectAsState(initial = IaConfig())
@@ -847,30 +977,30 @@ private fun TarjetaPruebaIa(
     var iaError by remember { mutableStateOf("") }
 
         // Prueba realista con IA/FASHN (v7). A diferencia de la silueta,
-        // esta manda la foto DE FRENTE y el asset de la prenda al
-        // servidor configurado en Ajustes. La clave de FASHN nunca está
-        // en la app. El contador solo baja si llega una imagen buena.
+        // esta manda la foto de la vista elegida y el asset de la prenda
+        // al servidor configurado en Ajustes. La clave de FASHN nunca
+        // está en la app. El contador solo baja si llega una imagen buena.
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text("Prueba realista con IA", fontWeight = FontWeight.Bold)
-                Text("Te quedan ${iaConfig.pruebasDisponibles} pruebas de IA.")
+                Text("Te quedan ${iaConfig.pruebasGratisRestantes} de $PRUEBAS_IA_GRATIS_INICIALES pruebas de IA gratis.")
                 when {
                     iaConfig.servidorUrl.isBlank() -> Text(
                         "El servidor de IA no está configurado en esta versión de la app."
                     )
-                    iaConfig.pruebasDisponibles <= 0 -> Text(
-                        "Ya no te quedan pruebas de IA. Sigue con Premium " +
-                            "(60 pruebas al mes · 5,99 €/mes) o compra un " +
-                            "pack: 10 pruebas · 1,99 € / 40 pruebas · 5,99 €."
+                    iaConfig.pruebasGratisRestantes <= 0 -> Text(
+                        "Has usado tus 5 pruebas gratis 🎉 Muy pronto podrás seguir " +
+                            "probándote ropa con Premium (60 pruebas/mes · 5,99 €/mes) " +
+                            "o con un pack: 10 pruebas · 1,99 € / 40 pruebas · 5,99 €."
                     )
-                    perfil.fotoFrente.isBlank() -> Text(
-                        "Primero guarda tu foto de frente en «Mi yo»."
+                    perfil.fotoDe(vista).isBlank() -> Text(
+                        "Primero guarda tu foto ${vista.etiqueta.lowercase()} en «Mi yo»."
                     )
                     else -> Text(
-                        "Usará tu foto de frente y la imagen de ejemplo de " +
+                        "Usará tu foto ${vista.etiqueta.lowercase()} y la imagen de ejemplo de " +
                             "esta prenda. Puede tardar un poco."
                     )
                 }
@@ -881,10 +1011,11 @@ private fun TarjetaPruebaIa(
                             iaError = ""
                             iaResultado = null
                             try {
-                                iaResultado = pedirPruebaIa(
+                                iaResultado = pedirPruebaIaVista(
                                     servidorUrl = iaConfig.servidorUrl,
                                     perfil = perfil,
-                                    prenda = prenda
+                                    prenda = prenda,
+                                    vista = vista
                                 )
                                 iaStore.consumirPruebaSiQueda()
                                 snackbar.showSnackbar("Prueba con IA lista.")
@@ -899,29 +1030,10 @@ private fun TarjetaPruebaIa(
                     },
                     enabled = !iaCargando &&
                         iaConfig.servidorUrl.isNotBlank() &&
-                        iaConfig.pruebasDisponibles > 0 &&
-                        perfil.fotoFrente.isNotBlank(),
+                        iaConfig.pruebasGratisRestantes > 0 &&
+                        perfil.fotoDe(vista).isNotBlank(),
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Probar con IA (realista)") }
-
-                if (iaConfig.pruebasDisponibles <= 0) {
-                    Button(
-                        onClick = { compras.comprar(ProductosTienda.PREMIUM) },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("Hacerme Premium · 5,99 €/mes") }
-                    OutlinedButton(
-                        onClick = { compras.comprar(ProductosTienda.PACK_10) },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("Pack 10 pruebas · 1,99 €") }
-                    OutlinedButton(
-                        onClick = { compras.comprar(ProductosTienda.PACK_40) },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("Pack 40 pruebas · 5,99 €") }
-                    OutlinedButton(
-                        onClick = { compras.restaurar() },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("Restaurar compras") }
-                }
 
                 if (iaCargando) {
                     Row(
@@ -946,7 +1058,7 @@ private fun TarjetaPruebaIa(
                             .aspectRatio(bitmap.width.toFloat() / bitmap.height.toFloat())
                             .clip(RoundedCornerShape(12.dp))
                     )
-                    Text("Imagen generada por IA desde tu foto de frente.")
+                    Text("Imagen generada por IA desde tu foto ${vista.etiqueta.lowercase()}.")
                 }
             }
         }
@@ -956,7 +1068,6 @@ private fun TarjetaPruebaIa(
 private fun PantallaProbador(
     store: PerfilStore,
     iaStore: IaStore,
-    compras: GestorCompras,
     snackbar: SnackbarHostState,
     ajuste: AjustePrenda,
     onAjusteChange: (AjustePrenda) -> Unit,
@@ -1178,10 +1289,10 @@ private fun PantallaProbador(
 
             TarjetaPruebaIa(
                 iaStore = iaStore,
-                compras = compras,
                 snackbar = snackbar,
                 perfil = perfil,
-                prenda = prenda
+                prenda = prenda,
+                vista = vista
             )
 
             Card(modifier = Modifier.fillMaxWidth()) {
@@ -1404,7 +1515,6 @@ private fun SimulacionVisual(
 private fun PantallaCompara(
     store: PerfilStore,
     iaStore: IaStore,
-    compras: GestorCompras,
     snackbar: SnackbarHostState,
     vista: VistaFoto,
     onVistaChange: (VistaFoto) -> Unit,
@@ -1517,10 +1627,10 @@ private fun PantallaCompara(
             }
             TarjetaPruebaIa(
                 iaStore = iaStore,
-                compras = compras,
                 snackbar = snackbar,
                 perfil = perfil,
-                prenda = prenda
+                prenda = prenda,
+                vista = vista
             )
             if (perfil.fotoDe(vista).isBlank()) {
                 Text("Consejo: añade tu foto ${vista.etiqueta.lowercase()} en «Mi yo» para verte desde esta vista.")
